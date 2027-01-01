@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         זיהוי מעקב במיילים - Gmail
 // @namespace    copymash.gmail.tracker-detector
-// @version      1.1.2
-// @description  נקודה ירוקה ברשימה ליד מייל שיש בו מעקב, ופירוט מעל מייל שנפתח
+// @version      1.2.0
+// @description  נקודה ירוקה ברשימת המיילים ליד מייל שיש בו מעקב
 // @match        https://mail.google.com/*
 // @grant        GM_addStyle
 // @grant        unsafeWindow
@@ -26,7 +26,7 @@
     'emltrk.com': 'Litmus', 't.email36.com': 'Email36', 'google-analytics.com': 'Google Analytics'
   };
 
-  // שירותי דיוור: תמונה רגילה מהם אינה מעקב, רק פיקסל או קישור מעקב
+  // שירותי דיוור: תמונה רגילה מהם אינה מעקב, רק פיקסל
   const MAILERS = {
     'list-manage.com': 'Mailchimp', 'mandrillapp.com': 'Mandrill',
     'sendgrid.net': 'SendGrid', 'mailgun.org': 'Mailgun',
@@ -43,23 +43,12 @@
   };
 
   const OPEN_PATH = /\/(wf\/open|track\/open|trk\/open|e\/o|o\/open|email[-_]?open|open\.(php|aspx?|gif|png)|track(ing)?[-_]?pixel|pixel\.(gif|png|php)|beacon\.(gif|png))(?:[\/?.]|$)/i;
-  const CLICK_PATH = /\/(ls\/click|track\/click|trk\/click|wf\/click|email[-_]?click|click\.(php|aspx?))(?:[\/?]|$)/i;
   const SPACER = /\/(spacer|blank|transparent|clear|shim)[^\/]*\.(gif|png)$/i;
   const MAX = 3;
 
   GM_addStyle(`
-    .tmk-bar{direction:rtl;text-align:right;font:13px/1.5 Arial,sans-serif;margin:6px 0 10px;
-      padding:6px 12px;border-radius:8px;border:1px solid;cursor:pointer}
-    .tmk-bar b{font-weight:bold}
-    .tmk-red{background:#fce8e6;border-color:#d93025;color:#8c1d18}
-    .tmk-yellow{background:#fef7e0;border-color:#f9ab00;color:#5f4300}
-    .tmk-green{background:#e6f4ea;border-color:#81c995;color:#0d652d;cursor:default}
-    .tmk-details{display:none;margin-top:6px;font-size:12px}
-    .tmk-open .tmk-details{display:block}
-    .tmk-details div{margin:2px 0;overflow-wrap:anywhere}
     .tmk-dot{display:inline-block;width:5px;height:5px;border-radius:50%;background:#1e8e3e;
       margin-inline-end:5px;vertical-align:middle}
-    @media print{.tmk-bar{display:none!important}}
   `);
 
   function parse(u) { try { return new URL(u); } catch (e) { return null; } }
@@ -107,17 +96,6 @@
     return { sure: false, host, name: null };
   }
 
-  function checkLink(a) {
-    const url = parse(a.getAttribute('href') || '');
-    if (!url || !/^https?:$/.test(url.protocol)) return null;
-    const host = url.hostname.toLowerCase();
-    const name = lookup(host, TRACKERS) || lookup(host, MAILERS);
-    // קישור לדף הבית של השירות עצמו אינו מעקב
-    if (name && (url.pathname.length > 12 || url.search.length > 8)) return { host, name };
-    if (CLICK_PATH.test(url.pathname)) return { host, name: null };
-    return null;
-  }
-
   function label(x) { return x.name ? x.name + ' (' + x.host + ')' : x.host; }
   function unique(list) { return [...new Set(list.map(label))]; }
 
@@ -125,57 +103,8 @@
     const pixels = [...body.querySelectorAll('img')].map(checkImage).filter(Boolean);
     return {
       sure: unique(pixels.filter(p => p.sure)),
-      maybe: unique(pixels.filter(p => !p.sure)),
-      links: unique([...body.querySelectorAll('a[href]')].map(checkLink).filter(Boolean)),
-      clipped: !!body.querySelector('a[href*="view=lge"]')
+      maybe: unique(pixels.filter(p => !p.sure))
     };
-  }
-
-  function add(parent, tag, text) {
-    const el = document.createElement(tag);
-    el.textContent = text;
-    parent.appendChild(el);
-  }
-
-  function render(body, r) {
-    const key = JSON.stringify(r);
-    let bar = body.previousElementSibling;
-    if (!bar || !bar.classList.contains('tmk-bar')) bar = null;
-    if (bar && bar.dataset.key === key) return;
-    const wasOpen = !!bar && bar.classList.contains('tmk-open');
-    if (bar) bar.remove();
-
-    let color, title;
-    if (r.sure.length) { color = 'red'; title = '🔴 יש מעקב: השולח יכול לדעת שפתחת את המייל'; }
-    else if (r.maybe.length) { color = 'yellow'; title = '🟡 חשד למעקב: נמצאה תמונה זעירה נסתרת'; }
-    else if (r.links.length) { color = 'yellow'; title = '🟡 קישורים עוקבים: השולח יכול לדעת אם לחצת עליהם'; }
-    else if (r.clipped) { color = 'yellow'; title = '🟡 המייל נחתך: לא ניתן לבדוק את כולו'; }
-    else { color = 'green'; title = '🟢 לא נמצא מעקב'; }
-
-    bar = document.createElement('div');
-    bar.className = 'tmk-bar tmk-' + color + (wasOpen ? ' tmk-open' : '');
-    bar.dataset.key = key;
-    add(bar, 'b', title);
-
-    if (color !== 'green') {
-      add(bar, 'span', '  (לחץ לפרטים)');
-      const d = document.createElement('div');
-      d.className = 'tmk-details';
-      r.sure.forEach(x => add(d, 'div', 'מעקב פתיחה: ' + x));
-      r.maybe.forEach(x => add(d, 'div', 'תמונה זעירה חשודה: ' + x));
-      r.links.forEach(x => add(d, 'div', 'קישורים עוקבים דרך: ' + x));
-      if (r.clipped) add(d, 'div', 'Gmail חתך את סוף המייל, ופיקסל מעקב נמצא לרוב בסוף. פתח את ההודעה המלאה כדי לראות את כולה.');
-      bar.appendChild(d);
-      bar.addEventListener('click', () => bar.classList.toggle('tmk-open'));
-    }
-    body.parentNode.insertBefore(bar, body);
-  }
-
-  function scan() {
-    document.querySelectorAll('div.a3s').forEach(body => {
-      if (body.parentElement.closest('.a3s') || !body.childNodes.length) return;
-      try { render(body, analyze(body)); } catch (e) { console.warn('[זיהוי מעקב]', e); }
-    });
   }
 
   // ---------- נקודה ירוקה ברשימת המיילים ----------
@@ -259,13 +188,9 @@
   let timer = null;
   function schedule() {
     if (timer) return;
-    timer = setTimeout(() => { timer = null; scan(); scanList(); }, 400);
+    timer = setTimeout(() => { timer = null; scanList(); }, 400);
   }
 
   new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
-  // תמונה שגודלה מתגלה רק אחרי טעינה
-  document.addEventListener('load', e => {
-    if (e.target.tagName === 'IMG' && e.target.closest('.a3s')) schedule();
-  }, true);
   schedule();
 })();
