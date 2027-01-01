@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         זיהוי מעקב במיילים - Gmail
 // @namespace    copymash.gmail.tracker-detector
-// @version      1.2.0
-// @description  נקודה ירוקה ברשימת המיילים ליד מייל שיש בו מעקב
+// @version      1.3.0
+// @description  נקודה ירוקה ליד מייל שיש בו מעקב, ברשימת המיילים ובכותרת המייל הפתוח
 // @match        https://mail.google.com/*
 // @grant        GM_addStyle
 // @grant        unsafeWindow
@@ -49,6 +49,7 @@
   GM_addStyle(`
     .tmk-dot{display:inline-block;width:5px;height:5px;border-radius:50%;background:#1e8e3e;
       margin-inline-end:5px;vertical-align:middle}
+    .tmk-dot.tmk-head{margin:0 8px;align-self:center;flex:none}
   `);
 
   function parse(u) { try { return new URL(u); } catch (e) { return null; } }
@@ -139,7 +140,10 @@
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const doc = new DOMParser().parseFromString(policy.createHTML(await res.text()), 'text/html');
     if (!doc.querySelector('table.message')) throw new Error('תשובה לא צפויה');
-    const r = analyze(doc.body);
+    return describe(analyze(doc.body));
+  }
+
+  function describe(r) {
     return r.sure.length ? 'מעקב: ' + r.sure.join(', ')
       : r.maybe.length ? 'חשד למעקב: ' + r.maybe.join(', ') : '';
   }
@@ -185,12 +189,38 @@
     if (queue.size) pump();
   }
 
+  // נקודה בכותרת של מייל פתוח, מיד אחרי הכוכב
+  function scanOpen() {
+    document.querySelectorAll('div.adn').forEach(msg => {
+      const body = msg.querySelector('.a3s');
+      const star = msg.querySelector('td.gH .gK .zd');
+      if (!body || !star) return;
+      const id = msg.getAttribute('data-legacy-message-id');
+      const text = describe(analyze(body)) || results[id] || '';
+      const head = star.closest('.gK');
+      let dot = head.querySelector('.tmk-dot');
+      if (!text) { if (dot) dot.remove(); return; }
+      if (!dot) {
+        let item = star;
+        while (item.parentNode !== head) item = item.parentNode;
+        dot = document.createElement('span');
+        dot.className = 'tmk-dot tmk-head';
+        item.after(dot);
+      }
+      if (dot.title !== text) dot.title = text;
+    });
+  }
+
   let timer = null;
   function schedule() {
     if (timer) return;
-    timer = setTimeout(() => { timer = null; scanList(); }, 400);
+    timer = setTimeout(() => { timer = null; scanList(); scanOpen(); }, 400);
   }
 
   new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true });
+  // פיקסל בלי גודל מוצהר מתגלה רק אחרי שהתמונה נטענה
+  document.addEventListener('load', e => {
+    if (e.target.tagName === 'IMG' && e.target.closest('.a3s')) schedule();
+  }, true);
   schedule();
 })();
